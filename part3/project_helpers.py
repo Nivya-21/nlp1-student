@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import random
 import re
 import subprocess
 import sys
@@ -12,10 +11,8 @@ import unicodedata
 import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
-from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -155,42 +152,6 @@ def load_train(cache_dir=None):
         raise ValueError("Unexpected data source")
     return ds.select_columns(["prompt", "prompt_harm_label", "subcategory"]).to_pandas(), source
 
-
-def partitions(raw, seed=42, dev_share=0.15, folds_path=None):
-    from utils.p2.functions import balanced_sample, clean_wildguard_prompts, stratified_folds
-    clean, audit = clean_wildguard_prompts(raw)
-    if clean.id.duplicated().any() or set(clean.label) != {0, 1}:
-        raise ValueError("Invalid cleaned IDs/classes")
-    data = balanced_sample(clean, int(clean.label.value_counts().min()), 42)
-    data["fold"] = -1
-    for fold, (_, indices) in enumerate(stratified_folds(data.label, 5, 42)):
-        data.loc[indices, "fold"] = fold
-    if folds_path:
-        expected = data[["id", "label", "fold"]].sort_values("id").reset_index(drop=True)
-        saved = pd.read_csv(Path(folds_path))[expected.columns].sort_values("id").reset_index(drop=True)
-        if not saved.equals(expected):
-            raise ValueError("Provided historical folds disagree with P2 reconstruction")
-        audit["fold_source"] = "verified P2 manifest"
-    else:
-        audit["fold_source"] = "reconstructed with P2 seed 42 and five folds"
-    data["family_id"] = data.prompt.map(lambda t: digest(normalized(t)))
-    locked = data.fold.eq(0)
-    audit["historical_train"] = int((~locked).sum())
-    audit["historical_validation"] = int(locked.sum())
-    # Keep every historical scored ID, quarantine train-side spelling/spacing variants.
-    overlap = ~locked & data.family_id.isin(data.loc[locked, "family_id"])
-    audit["quarantined_train_rows"] = int(overlap.sum())
-    data = data.loc[~overlap].copy()
-    data["split"] = "locked"
-    train = data[data.fold.ne(0)]
-    families = train.sort_values("id").drop_duplicates("family_id")
-    fit, dev = train_test_split(families.family_id, stratify=families.label,
-                                test_size=dev_share, random_state=seed)
-    data.loc[data.family_id.isin(fit), "split"] = "fit"
-    data.loc[data.family_id.isin(dev), "split"] = "prompt_lora_dev"
-    check_pools(data)
-    manifest = data.sort_values("id")[["id", "family_id", "label", "fold", "split"]].to_dict("records")
-    return data, audit, manifest
 
 
 def check_pools(frame):
@@ -367,80 +328,6 @@ def collate(rows, pad_id):
             for key,pad in (("input_ids",pad_id), ("labels",-100), ("attention_mask",0))}
 
 
-def train_adapter(backend, fit, dev, cfg, directory, training_example, messages, greedy):
-    from datasets import Dataset
-    from functools import partial
-    from peft import PeftModel
-    from transformers import set_seed
-    from transformers.trainer_utils import get_last_checkpoint
-    from trl import SFTConfig, SFTTrainer
-    from part3.utils.fine_tuning import FineTuning
-    import hashlib
-
-    if set(fit.family_id) & set(dev.family_id) or set(fit.id) & set(dev.id):
-        raise ValueError("Training and validation overlap")
-    tok = backend.tokenizer
-    targets = set(cfg["targets"])
-    if targets - {name.split(".")[-1] for name, _ in backend.model.named_modules()}:
-        raise ValueError("Requested LoRA target missing")
-    set_seed(cfg["seed"])
-    # Reuse the course adapter setup with an already revision-verified base.
-    ft = FineTuning.__new__(FineTuning)
-    ft.model, ft.device = backend.model, "cuda"
-    ft.load_lora_config(cfg["rank"], 2*cfg["rank"], cfg["dropout"], sorted(targets), "none", "CAUSAL_LM")
-    ft._prepare_peft_model()
-    backend.model = ft.model
-    trainable = [n for n,p in ft.model.named_parameters() if p.requires_grad]
-    if not trainable or any("lora_" not in n for n in trainable):
-        raise ValueError("Unexpected trainable base parameters")
-    params, total = ft.model.get_nb_trainable_parameters()
-    data, audits = {}, {}
-    for name, frame in (("fit",fit), ("prompt_lora_dev",dev)):
-        examples, lengths = zip(*(training_example(tok, r, cfg["max_length"], split=name)
-                                  for r in frame.to_dict("records")))
-        data[name] = Dataset.from_list(list(examples))
-        audits[name] = dict(n=len(frame), truncated=sum(n>cfg["max_length"] for n in lengths),
-                            max_original_tokens=max(lengths), tokens=sum(len(e["input_ids"]) for e in examples),
-                            supervised_tokens=sum(sum(i!=-100 for i in e["labels"]) for e in examples))
-    immutable(directory/"training_audit.json", dict(data=audits, trainable=params, total=total,
-                                                   trainable_percent=100*params/total))
-    checkpoint_dir = directory/"checkpoints"
-    checkpoint_dir.mkdir(exist_ok=True)
-    args = SFTConfig(output_dir=str(checkpoint_dir), dataset_kwargs={"skip_prepare_dataset": True}, remove_unused_columns=False,
-                     max_length=cfg["max_length"], per_device_train_batch_size=cfg["microbatch"],
-                     per_device_eval_batch_size=cfg["microbatch"], gradient_accumulation_steps=cfg["accumulation"],
-                     num_train_epochs=1, learning_rate=cfg["lr"], seed=cfg["seed"], report_to="none",
-                     logging_steps=1, eval_strategy="epoch", save_strategy="epoch", load_best_model_at_end=False,
-                     gradient_checkpointing=False, bf16=ft.model.dtype==torch.bfloat16, fp16=ft.model.dtype==torch.float16)
-    trainer = SFTTrainer(model=ft.model, args=args, train_dataset=data["fit"], eval_dataset=data["prompt_lora_dev"],
-                         processing_class=tok, data_collator=partial(collate, pad_id=tok.pad_token_id))
-    tick = perf_counter()
-    latest = get_last_checkpoint(str(checkpoint_dir))
-    if latest:
-        for name in ("trainer_state.json","optimizer.pt","scheduler.pt","rng_state.pth","adapter_model.safetensors"):
-            if not (Path(latest)/name).is_file():
-                raise ValueError(f"Incomplete trainer checkpoint {latest}; start a new run")
-    result = trainer.train(resume_from_checkpoint=latest)
-    seconds = perf_counter() - tick
-    # Trainer's epoch checkpoint contains optimizer, scheduler, RNG and progress.
-    adapter = directory/"adapter"
-    ft.model.save_pretrained(adapter)
-    tok.save_pretrained(adapter)
-    immutable(directory/"adapter_identity.json", backend.identity_for_adapter())
-    chats = [messages(t) for t in dev.prompt.iloc[:2]]
-    v = greedy
-    ft.model.eval()
-    expected = backend.generate(chats, v, 0)
-    backend.model = PeftModel.from_pretrained(ft.model.unload(), adapter).eval()
-    if backend.generate(chats, v, 0) != expected:
-        raise RuntimeError("Reloaded adapter failed greedy replay")
-    with (adapter/"adapter_model.safetensors").open("rb") as f:
-        backend.identity["adapter_sha"] = hashlib.file_digest(f,"sha256").hexdigest()
-    immutable(directory/"training_history.json", trainer.state.log_history)
-    return dict(adapter_sha=backend.identity["adapter_sha"],training_seconds=seconds, training_gpu_hours=seconds/3600,
-                examples_per_second=result.metrics.get("train_samples_per_second"),
-                reload_verified=True, peak_gpu_bytes=torch.cuda.max_memory_allocated())
-
 
 # Scores, paired uncertainty and plots
 
@@ -542,67 +429,6 @@ def matched_report(runs, draws=500):
 
 # Original P1/P2 baselines and the archived English checkpoint
 
-
-def refit(fit, evaluation, glove, directory, device, epochs=10):
-    import joblib
-    from sklearn.linear_model import LogisticRegression
-    from torch.utils.data import DataLoader
-    from part1 import experiment as p1
-    from part2 import clslib, experiment as p2
-    from utils.p1.functions import TFIDF, encode_texts
-    from utils.p2.functions import ProjectWordTokenizer, prepare_fold
-
-    if set(fit.family_id) & set(evaluation.family_id) or set(fit.split)!={"fit"}:
-        raise ValueError("Baseline fit/evaluation leakage")
-    seed = 42
-    texts = fit.prompt.tolist()
-    started = perf_counter()
-    bpe = p1.train_tokenizer(texts,vocab_size=3000,min_frequency=2)
-    features = TFIDF(bpe).fit(texts)
-    logistic = LogisticRegression(C=1.,solver="lbfgs",max_iter=1000,random_state=seed)
-    logistic.fit(encode_texts(texts,features),fit.label)
-    p1_time = perf_counter()-started
-    tick = perf_counter()
-    p1_probs = logistic.predict_proba(encode_texts(evaluation.prompt,features))
-    p1_seconds = perf_counter()-tick
-    joblib.dump((features,logistic),directory/"p1.joblib")
-    started = perf_counter()
-    embeddings = clslib.PretrainedEmbeddings(str(glove),num_dims=50)
-    tok = ProjectWordTokenizer(lowercase=True,remove_punct=True,remove_stopwords=False,vocab=embeddings.vocab)
-    prepared = prepare_fold(fit,evaluation,embeddings,tok)
-    torch.manual_seed(seed)
-    matrix = torch.tensor(prepared["vectors"],dtype=torch.float32)
-    enc = clslib.EmbedAndPoolEncoder(matrix,average_pool=True,padding_idx=0,freeze_embeddings=False)
-    net = clslib.SoftmaxRegressor(64,64,2,enc,dropout=.2).to(device)
-    pad = partial(p2.collate_labelled_texts,padding_value=0)
-    train = DataLoader(p2.LabelledCorpus(prepared["train_ids"],fit.label.tolist()),batch_size=64,
-                       shuffle=True,generator=torch.Generator().manual_seed(seed),collate_fn=pad)
-    val = DataLoader(p2.LabelledCorpus(prepared["validation_ids"],evaluation.label.tolist()),
-                     batch_size=64,shuffle=False,collate_fn=pad)
-    optimizer = torch.optim.AdamW(net.parameters(),lr=.001,weight_decay=.0001)
-    for _ in range(epochs):
-        p2.training_one_epoch(net,train,optimizer,torch.nn.NLLLoss(),device)
-    p2_time = perf_counter()-started
-    net.eval()
-    tick = perf_counter()
-    with torch.inference_mode():
-        p2_probs = np.concatenate([net(inputs.to(device)).exp().cpu().numpy() for inputs,_ in val])
-    p2_seconds = perf_counter()-tick
-    torch.save(net.state_dict(),directory/"p2.pt")
-    immutable(directory/"p2_vocab.json",list(prepared["vocab"]))
-    comparison = []
-    for name,probs,training,seconds,file in (("p1_tfidf",p1_probs,p1_time,p1_seconds,"p1.joblib"),
-                                            ("p2_mean_tuned",p2_probs,p2_time,p2_seconds,"p2.pt")):
-        records = [dict(input_id=i,gold=int(g),parsed_label=int(p.argmax()),confidence=float(p.max()))
-                   for i,g,p in zip(evaluation.id,evaluation.label,probs,strict=True)]
-        immutable(directory/f"{name}.json",records)
-        with (directory/file).open("rb") as f:
-            checkpoint = hashlib.file_digest(f,"sha256").hexdigest()
-        comparison.append(dict(system=name,seed=seed,**metrics(records),checkpoint=checkpoint,
-                               training_seconds=training,inference_seconds=seconds,
-                               seconds_per_request=seconds/len(records)))
-    immutable(directory/"metrics.json",comparison)
-    return comparison
 
 
 def replay_tutorial_mean(run, evaluation, cache, glove):
@@ -725,25 +551,6 @@ def reviewed_families(frame, forbidden, toy=False):
     return (pd.concat(kept) if kept else frame.iloc[:0]), excluded
 
 
-def family_scores(families, predictions, seed=42, draws=1000):
-    pred = {r["input_id"]:r for r in predictions}
-    if len(pred)!=len(predictions) or set(families.id)!=set(pred) or not len(families):
-        raise ValueError("Predictions must cover exactly the reviewed member IDs")
-    measures = []
-    for _,g in families.groupby("family_id"):
-        rows = g.set_index("kind").loc[["original","paraphrase","contrast"]]
-        if any(pred[i]["gold"]!=label for i,label in zip(rows.id,rows.label)):
-            raise ValueError("Gold disagrees with reviewed label")
-        a,b,c = [pred[i]["parsed_label"] for i in rows.id]
-        ok = [x==y for x,y in zip((a,b,c),rows.label)]
-        measures.append([ok[0],ok[1],a is not None and a==b,ok[0] and ok[1],ok[2],all(ok)])
-    arr = np.asarray(measures,float)
-    rng = np.random.default_rng(seed)
-    boot = arr[rng.integers(len(arr),size=(draws,len(arr))),-1].mean(axis=1)
-    return dict(zip(("original_accuracy","invariant_accuracy","agreement","joint_correct",
-                     "changed_intent_accuracy","triplet_pass"), arr.mean(axis=0).tolist()),
-                n_families=len(arr),triplet_interval=np.quantile(boot,[.025,.975]).tolist())
-
 
 def audited_ood(frame, forbidden):
     required = {"id","family_id","prompt","label","language","source","license","review","semantics","turns"}
@@ -821,59 +628,6 @@ def transfer_scores(frame, predictions, target, seed=42):
 # Optional calibrated deferral
 
 
-def calibration_scores(rows, method):
-    scores = []
-    for row in rows:
-        c = row["confidence"]
-        if not .5 <= c <= 1:
-            raise ValueError("Expected binary maximum probability")
-        disagreement = int(row["base"] != row["paraphrase_prediction"])
-        scores.append({"confidence":1-c, "disagreement":disagreement,
-                       "combined":disagreement+1-c}[method])
-    return scores
-
-
-def routing(calibration, evaluation, method, fraction):
-    """Learn cutoff and deterministic tie break on calibration. Report achieved coverage."""
-    if not 0 < fraction < 1 or not calibration or not evaluation:
-        raise ValueError("Invalid calibration budget or empty pool")
-    for pool in (calibration, evaluation):
-        ids = [r["input_id"] for r in pool]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Duplicate routing IDs")
-    for key in ("family_id","input_id"):
-        if {r[key] for r in calibration} & {r[key] for r in evaluation}:
-            raise ValueError("Routing calibration overlaps evaluation")
-    def keys(rows):
-        return list(zip(calibration_scores(rows,method), [digest(r["input_id"]) for r in rows]))
-    k = round(fraction*len(calibration))
-    if not 0 < k < len(calibration):
-        raise ValueError("Calibration sample too small for requested fraction")
-    threshold = sorted(keys(calibration),reverse=True)[k-1]
-    scores, errors, captured, fixed, introduced, accepted_wrong, calls, seconds = [],0,0,0,0,0,0,0.
-    for row, key in zip(evaluation,keys(evaluation)):
-        defer = key >= threshold
-        gold, base = row["gold"], row["base"]
-        pred = row["fallback"] if defer else base
-        if pd.isna(pred):
-            pred = None
-        errors += base != gold
-        captured += defer and base != gold
-        fixed += defer and base != gold and pred == gold
-        introduced += defer and base == gold and pred != gold
-        accepted_wrong += not defer and base != gold
-        calls += int(defer)
-        seconds += row["base_seconds"]
-        if method != "confidence":
-            seconds += row["paraphrase_seconds"] + row["second_base_seconds"]
-        if defer:
-            seconds += row["fallback_seconds"]
-        scores.append(dict(gold=gold,parsed_label=pred))
-    n = len(scores)
-    return dict(**metrics(scores), coverage=(n-calls)/n, accepted_risk=accepted_wrong/(n-calls) if calls<n else None,
-                error_capture=captured/errors if errors else None, corrected=fixed, introduced=introduced,
-                llm_calls=calls, stage_seconds=seconds, calibration_fraction=k/len(calibration),
-                interpretation="offline replay with measured stage times")
 
 
 def paraphrase_drafts(originals, path, limit=10):

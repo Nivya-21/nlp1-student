@@ -219,16 +219,15 @@ def file_hash(path):
 
 
 def compatible_policy(code, policy_hash):
-    if p3.digest(code) == policy_hash:
+    current = p3.digest(code)
+    if current == policy_hash:
         return True
-    # The previous notebook release locked these exact inference and selection cells.
-    # Accept its lock only when every imported helper and all five cells still match.
-    legacy = dict(code, notebook_code="8fe970d1e95099de88107a49c790f30104e052fe8d178379361fd99be6d31951")
-    ids = {"13a226c4","0a927649","588331e4","f1a1c4a5","d34a8d8f"}
-    cells = p3.read(p3.ROOT/"part3/project.ipynb")["cells"]
-    return (p3.digest(legacy) == policy_hash == "eb71cb0ed938d492c7924df35b9b9eb4d017e7f1a9b985e2cb7382dce0475903"
-            and p3.digest([c["source"] for c in cells if c["id"] in ids]) ==
-            "08f5632878c5c706d1aa689743ab7293d52905e6af087d16860ec1cdce6d5135")
+    # These two releases used the same development comparator, split and tokenizer.
+    # Limit interoperability to the exact reviewed code versions; new edits must relock.
+    return current == "5da58b6cbd122f5fc2d0bf747d61d045dfdc19bfc5520a97620b7c128fe14c26" and policy_hash in {
+        "eb71cb0ed938d492c7924df35b9b9eb4d017e7f1a9b985e2cb7382dce0475903",
+        "f8b447fafa3ba34ca4349db855ed90068c3af0530b5420ff8690ffdb7cbd67df",
+    }
 
 
 def locked_inputs(policy_file, adapter, baseline, split_id, choices, fit, dev, batch_size, max_tokens):
