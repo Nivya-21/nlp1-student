@@ -1,6 +1,7 @@
 # Project 3 · WildGuardMix
 
-Open **project.ipynb** and run the cells in order. Start with `stage = "smoke"` (the default). It uses invented examples, runs offline on CPU, and checks splits, prompts, LoRA labels, paired scores and saved predictions. The settings cell starts with `run_mode = "smoke"`. Use `pilot` for 32 real requests or `final` for the sequential GPU workflow. The notebook lists the inputs and command for each configuration. Q1–Q5 and the optional deferral analysis use the same notebook locally and on Snellius.
+The default notebook mode is `final` and requires CUDA. Submit from the repository root with `sbatch part3/jobs/gpu.sbatch final`. The job runs the prompt comparison, LoRA learning curve, historical fold evaluation, English robustness and English/French transfer, then displays the errors for Q5. The executed notebook is saved under `$P3_RESULTS_DIR/notebooks/`.
+
 
 - **project.ipynb** contains the choices, prompts, split construction, prompt selection, LoRA training, baseline fitting, evaluation, and English–French comparison.
 - **project_helpers.py** handles reusable operations such as loading data and checkpoints, batched generation, paired metrics and saving results.
@@ -14,6 +15,4 @@ For actual classifier predictions, set the archived P2 tutorial checkpoint befor
 export P3_P2_RUN="$PWD/part2/results/tutorial2_learning/wildguardmix/20261122T195702567704Z"
 jupyter lab part3/project.ipynb
 ```
-
-The saved mean-pooling checkpoint achieved macro-F1 of 0.451 in English and 0.231 in French on the ten hand-written pairs. The paired difference was −0.220, with a 95% family-bootstrap interval of −0.531 to +0.127. These are exploratory results from the smaller P2 tutorial classifier. The real Qwen experiments, larger reviewed OOD study and deferral comparison remain pending.
 

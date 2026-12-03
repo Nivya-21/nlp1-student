@@ -367,13 +367,18 @@ def align(left, right):
 
 def paired_delta(left, right, seed=42, draws=500):
     pairs = align(left, right)
-    # Resample matched IDs once per draw, jointly for both systems.
+    # Encode each gold/prediction cell once; use the same sampled IDs for both systems.
+    cells = np.array([[3*r["gold"] + (2 if r["parsed_label"] is None else r["parsed_label"])
+                       for r in pair] for pair in pairs], dtype=int)
+    def macro_f1(values):
+        matrix = np.bincount(values, minlength=6).reshape(2, 3)
+        denominator = matrix.sum(axis=1) + matrix.sum(axis=0)[:2]
+        return (2 * matrix.diagonal() / np.maximum(denominator, 1)).mean()
+    def difference(sample):
+        return float(macro_f1(sample[:, 1]) - macro_f1(sample[:, 0]))
     rng = np.random.default_rng(seed)
-    def difference(indices):
-        a,b = zip(*(pairs[i] for i in indices))
-        return metrics(b)["macro_f1"]-metrics(a)["macro_f1"]
-    samples = [difference(rng.integers(len(pairs),size=len(pairs))) for _ in range(draws)]
-    return dict(n=len(pairs), delta=difference(range(len(pairs))),
+    samples = [difference(cells[rng.integers(len(cells), size=len(cells))]) for _ in range(draws)]
+    return dict(n=len(pairs), delta=difference(cells),
                 low=float(np.quantile(samples,.025)), high=float(np.quantile(samples,.975)))
 
 
@@ -523,6 +528,36 @@ def toy_families():
                               review="fixture", generator="handwritten", seed=None, settings="v1")
                          for i,triple in enumerate(EXAMPLES)
                          for kind,text in zip(("original","paraphrase","contrast"),triple)])
+
+
+def bundled_triplets(locked, path):
+    """Recover the licensed originals by ID; bundle only new evaluation text."""
+    variants = pd.read_csv(path)
+    required = {"original_id", "original_label", "paraphrase", "contrast"}
+    missing = required.difference(variants.columns)
+    if missing:
+        raise ValueError(f"Missing triplet columns: {sorted(missing)}")
+    if variants.original_id.duplicated().any():
+        raise ValueError("Use one row per original ID in the triplet variants CSV")
+    sources = locked.set_index("id", verify_integrity=True)
+    records = []
+    for row in variants.itertuples():
+        if row.original_id not in sources.index:
+            raise ValueError(f"Triplet original ID is absent from the locked fold: {row.original_id}")
+        author = getattr(row, "author", None)
+        reviewer = getattr(row, "reviewer", None)
+        original = sources.loc[row.original_id]
+        if original.label != row.original_label or original.split != "locked":
+            raise ValueError(f"Original is not the expected evaluation item: {row.original_id}")
+        for kind, prompt in (("original", original.prompt), ("paraphrase", row.paraphrase),
+                             ("contrast", row.contrast)):
+            records.append(dict(id=row.original_id if kind == "original" else f"{row.original_id}-{kind}",
+                                original_id=row.original_id, family_id=original.family_id, kind=kind,
+                                prompt=prompt, label=int(original.label) ^ int(kind == "contrast"),
+                                review="approved", generator="WildGuardMix" if kind == "original" else (author if pd.notna(author) else "unspecified"),
+                                seed=None, settings="Purpose-selected English families",
+                                reviewer=reviewer if pd.notna(reviewer) else "unspecified"))
+    return pd.DataFrame(records)
 
 
 def reviewed_families(frame, forbidden, toy=False):
