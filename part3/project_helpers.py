@@ -221,7 +221,7 @@ class FakeGenerator:
 
 
 class Generator:
-    def __init__(self, model_id, revision, max_new_tokens, allow_download=False, adapter=None):
+    def __init__(self, model_id, revision, max_new_tokens, allow_download=False, adapter=None, adapter_scale=1.0):
         import torch
         from huggingface_hub import model_info
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -255,6 +255,17 @@ class Generator:
             from hashlib import file_digest
             with (adapter / "adapter_model.safetensors").open("rb") as f:
                 self.identity["adapter_sha"] = file_digest(f, "sha256").hexdigest()
+            if adapter_scale != 1:
+                # Weights used = base + adapter_scale × LoRA update (0 = base model, 1 = trained adapter).
+                from peft.tuners.lora import LoraLayer
+                layers = [m for m in self.model.modules() if isinstance(m, LoraLayer)]
+                if not layers:
+                    raise ValueError("No LoRA layers found to scale")
+                for layer in layers:
+                    layer.scale_layer(adapter_scale)
+                self.identity["adapter_scale"] = float(adapter_scale)
+        elif adapter_scale != 1:
+            raise ValueError("An adapter multiplier needs an adapter")
         self.max_new_tokens = max_new_tokens
         self.model.eval()
         torch.cuda.synchronize()

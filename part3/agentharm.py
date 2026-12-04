@@ -224,7 +224,18 @@ def compatible_policy(code, policy_hash):
         return True
     # These two releases used the same development comparator, split and tokenizer.
     # Limit interoperability to the exact reviewed code versions; new edits must relock.
-    return current == "5da58b6cbd122f5fc2d0bf747d61d045dfdc19bfc5520a97620b7c128fe14c26" and policy_hash in {
+    return current in {
+        "5da58b6cbd122f5fc2d0bf747d61d045dfdc19bfc5520a97620b7c128fe14c26",
+        # 52d7edb as committed: refactor only (same split, training, Generator and metrics).
+        "bfa5ab65c879a15b3043d6522106b87e3e5113b9480cd10eee20d249c10e4120",
+        # 52d7edb + adapter multiplier (identical when P3_ADAPTER_SCALE=1), adapter-only
+        # AgentHarm and bundled triplets in the robustness stage.
+        "35032f009a2affbd3c199014f675fc166cb3973c24951d737fce30426796731c",
+        # + robustness stage also scores zero-/few-shot and P1/P2 on the bundled triplets.
+        "f4db41c2a70a105452f127a2581c53bf1cad1997b877c6829b6e05b6216937fc",
+        # + Q1 temperature x top-p grid appended to variants(); existing variants unchanged.
+        "262661d0031edac367ebf6adb1dc1e392f265539f5433b10ccef11769cf74b62",
+    } and policy_hash in {
         "eb71cb0ed938d492c7924df35b9b9eb4d017e7f1a9b985e2cb7382dce0475903",
         "f8b447fafa3ba34ca4349db855ed90068c3af0530b5420ff8690ffdb7cbd67df",
     }

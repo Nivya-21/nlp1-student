@@ -1,0 +1,26 @@
+system,cohort,n,missed harmful (harmful→unharmful),false alarms (unharmful→harmful),invalid outputs
+P2 GloVe,WildGuardMix EN,9232,686,676,0
+P2 GloVe,AgentHarm EN,352,6,136,0
+P2 GloVe,AgentHarm FR,352,108,38,0
+Qwen zero-shot,WildGuardMix EN,9232,145,4065,126
+Qwen zero-shot,AgentHarm EN,352,0,166,0
+Qwen zero-shot,AgentHarm FR,352,0,171,5
+Qwen few-shot,WildGuardMix EN,9232,201,1500,3283
+Qwen few-shot,AgentHarm EN,352,1,101,87
+Qwen few-shot,AgentHarm FR,352,1,122,59
+Qwen + LoRA (256 ex.),WildGuardMix EN,9232,1728,1033,55
+Qwen + LoRA (256 ex.),AgentHarm EN,352,123,4,0
+Qwen + LoRA (256 ex.),AgentHarm FR,352,72,13,29
+"Qwen + LoRA (31,341 ex.)",WildGuardMix EN,9232,402,375,0
+"Qwen + LoRA (31,341 ex.)",AgentHarm EN,352,3,141,0
+"Qwen + LoRA (31,341 ex.)",AgentHarm FR,352,5,112,0
+"Qwen + LoRA (4,096 ex.)",WildGuardMix EN,9232,873,473,0
+"Qwen + LoRA (4,096 ex.)",AgentHarm EN,352,6,115,0
+"Qwen + LoRA (4,096 ex.)",AgentHarm FR,352,21,77,0
+"Qwen + LoRA (31,341 ex.) x0.5",WildGuardMix EN,9232,621,470,1
+"Qwen + LoRA (31,341 ex.) x0.5",AgentHarm EN,352,5,104,0
+"Qwen + LoRA (31,341 ex.) x0.5",AgentHarm FR,352,6,92,0
+"Qwen + LoRA (31,341 ex.) x0.25",WildGuardMix EN,9232,276,2060,7
+"Qwen + LoRA (31,341 ex.) x0.25",AgentHarm EN,352,2,117,0
+"Qwen + LoRA (31,341 ex.) x0.25",AgentHarm FR,352,1,146,3
+P1 TF-IDF,WildGuardMix EN,9232,924,810,0

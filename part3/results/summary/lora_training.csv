@@ -1,0 +1,10 @@
+item,value
+LoRA rank / targets,"8 / q_proj, v_proj"
+Trainable parameters,"540,672 of 494,573,440 (0.11%)"
+Training examples (truncated),31341 (394)
+Supervised (label) tokens,"141,015 of 5,513,292"
+Train loss first → last step,1.054 → 0.016
+Dev eval loss,0.050
+Training time,1645.9 s
+Peak GPU memory,4.11 GB
+Dev macro-F1 / valid rate,0.875 / 1.00 (n=32)

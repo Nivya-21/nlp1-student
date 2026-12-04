@@ -1,1 +1,8 @@
-results/
+# Run folders hold raw model outputs on WildGuardMix requests, adapters and caches: keep them local.
+# Share only the summary (tables, figures, summary.pdf) and the exported notebooks.
+!results/
+results/*
+!results/summary/
+!results/reports/
+results/reports/*.pdf
+results/summary/summary.html
