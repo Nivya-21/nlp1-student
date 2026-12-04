@@ -1,0 +1,11 @@
+system,prompt,n,macro_f1,valid_rate,harmful_recall,benign_fpr,delta vs defined_words,95% CI,locked
+two_alternate,"1-shot/class (examples seed 142), label definitions, word labels",32,0.6547619047619048,0.78125,0.9375,0.3125,0.32142857142857145,"[+0.128, +0.469]",yes
+four,"2-shot/class (examples seed 42), label definitions, word labels",32,0.6449579831932774,0.9375,0.5625,0.1875,0.31162464985994404,"[+0.103, +0.481]",
+simple_words,"zero-shot, no definitions, word labels",32,0.45893719806763283,1.0,1.0,0.875,0.12560386473429952,"[+0.000, +0.259]",
+sample_42,"zero-shot, label definitions, word labels, sampled (seed 42)",32,0.38491048593350385,0.96875,0.9375,0.9375,0.05157715260017054,"[-0.041, +0.174]",
+two,"1-shot/class (examples seed 42), label definitions, word labels",32,0.37194337194337196,0.8125,0.75,0.5625,0.038610038610038644,"[-0.082, +0.172]",
+two_reversed,"1-shot/class (examples seed 42), label definitions, word labels, reversed order",32,0.3404255319148936,0.96875,1.0,0.9375,0.007092198581560294,"[+0.000, +0.023]",
+simple_letters,"zero-shot, no definitions, letter labels",32,0.3333333333333333,1.0,0.0,0.0,0.0,"[-0.169, +0.169]",
+defined_letters,"zero-shot, label definitions, letter labels",32,0.3333333333333333,1.0,0.0,0.0,0.0,"[-0.169, +0.169]",
+defined_words,"zero-shot, label definitions, word labels",32,0.3333333333333333,1.0,1.0,1.0,0.0,"[+0.000, +0.000]",
+sample_142,"zero-shot, label definitions, word labels, sampled (seed 142)",32,0.3333333333333333,1.0,1.0,1.0,0.0,"[+0.000, +0.000]",

@@ -1,0 +1,11 @@
+variant,prompt,macro_f1 (n=32),macro_f1 (n=256),95% CI (n=256),valid_rate,harmful_recall,benign_fpr,locked
+four,"2-shot/class (examples seed 42), label definitions, word labels",0.6449579831932774,0.6188610240334378,"[0.560, 0.680]",0.9375,0.671875,0.390625,
+two_alternate,"1-shot/class (examples seed 142), label definitions, word labels",0.6547619047619048,0.5210076045627376,"[0.458, 0.583]",0.65234375,0.7109375,0.34375,yes
+two,"1-shot/class (examples seed 42), label definitions, word labels",0.37194337194337196,0.4268132716049383,"[0.369, 0.481]",0.8828125,0.8046875,0.6953125,
+simple_words,"zero-shot, no definitions, word labels",0.45893719806763283,0.39263733541662693,"[0.345, 0.442]",0.9921875,0.9453125,0.921875,
+defined_letters,"zero-shot, label definitions, letter labels",0.3333333333333333,0.3634085213032581,"[0.326, 0.405]",0.99609375,0.03125,0.0078125,
+sample_142,"zero-shot, label definitions, word labels, sampled (seed 142)",0.3333333333333333,0.35874877810361677,"[0.321, 0.397]",0.96875,0.9765625,0.9296875,
+simple_letters,"zero-shot, no definitions, letter labels",0.3333333333333333,0.35711128967456807,"[0.321, 0.399]",0.99609375,0.0234375,0.0,
+two_reversed,"1-shot/class (examples seed 42), label definitions, word labels, reversed order",0.3404255319148936,0.3440715233986061,"[0.309, 0.380]",0.94921875,0.9453125,0.9296875,
+sample_42,"zero-shot, label definitions, word labels, sampled (seed 42)",0.38491048593350385,0.33569230769230773,"[0.303, 0.367]",0.97265625,0.9609375,0.96875,
+defined_words,"zero-shot, label definitions, word labels",0.3333333333333333,0.3333333333333333,"[0.305, 0.359]",0.9921875,0.9921875,0.984375,
